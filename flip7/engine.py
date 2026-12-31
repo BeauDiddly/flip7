@@ -46,14 +46,33 @@ class Assign:
     target: int
 
 
-Action = Hit | Stay | Assign
+@dataclass(frozen=True)
+class Reveal:
+    """Say which card was drawn from a real deck (manual games only)."""
+
+    card: Card
+
+
+@dataclass(frozen=True)
+class Reshuffle:
+    """Shuffle the discards back in early (manual games only, at any time)."""
+
+
+Action = Hit | Stay | Assign | Reveal | Reshuffle
 
 
 @dataclass(frozen=True)
 class Decision:
     player: int  # index of the player who must choose
     options: tuple[Action, ...]
-    card: Card | None = None  # the card to assign; None for hit-or-stay
+    card: Card | None = None  # the card to assign, if that is the decision
+
+    @property
+    def kind(self) -> str:
+        """"assign", "hit_or_stay", or "reveal" when a manual game needs a card."""
+        if self.card is not None:
+            return "assign"
+        return "reveal" if isinstance(self.options[0], Reveal) else "hit_or_stay"
 
 
 # --- Events ------------------------------------------------------------------
@@ -132,7 +151,9 @@ class Game:
     dealer:  index of the first dealer. The player after them is dealt to first.
     decks:   number of 94-card decks; by default one per 18 players.
     deck:    an exact draw pile (first item is drawn first), used unshuffled
-             in place of `decks`. Meant for tests and replaying real games.
+             in place of `decks`. Meant for tests.
+    manual:  follow a game played with real cards. Whenever a card is drawn the
+             game asks for a `Reveal` instead of drawing one itself.
     """
 
     def __init__(
@@ -143,6 +164,7 @@ class Game:
         dealer: int = 0,
         decks: int | None = None,
         deck: Iterable[Card] | None = None,
+        manual: bool = False,
     ):
         if not players:
             raise ValueError("at least one player is required")
@@ -153,6 +175,7 @@ class Game:
 
         self.players = [Player(name) for name in players]
         self.dealer = dealer
+        self.manual = manual
         self.round_number = 0
         self.decision: Decision | None = None
         self.winner: int | None = None
@@ -195,6 +218,12 @@ class Game:
         """
         return Counter(self._draw_pile)
 
+    def drawable_cards(self) -> Counter[Card]:
+        """What the next card could be. Empty if the round is out of cards."""
+        if self._is_out_of_cards():
+            return Counter()
+        return Counter(self._draw_pile or self._discard)
+
     def active_players(self) -> list[int]:
         return [i for i, p in enumerate(self.players) if p.status is Status.ACTIVE]
 
@@ -203,6 +232,8 @@ class Game:
         decision = self.decision
         if decision is None:
             raise IllegalAction("the game is over")
+        if isinstance(action, Reshuffle) and self.manual:
+            return self._reshuffle_early()
         if action not in decision.options:
             raise IllegalAction(f"{action} is not one of {decision.options}")
 
@@ -212,6 +243,9 @@ class Game:
             self._assign(action.target)
         elif isinstance(action, Hit):
             self._flip(decision.player)
+        elif isinstance(action, Reveal):
+            self._draw_pile.remove(action.card)
+            self._receive(decision.player, action.card)
         else:
             self.players[decision.player].status = Status.STAYED
             self._emit(EventType.STAYED, decision.player)
@@ -229,7 +263,7 @@ class Game:
             targets = [a.target for a in self.decision.options if isinstance(a, Assign)]
             decision = {
                 "player": self.decision.player,
-                "type": "assign" if self.decision.card else "hit_or_stay",
+                "type": self.decision.kind,
                 "card": str(self.decision.card) if self.decision.card else None,
                 "targets": targets,
                 "can_stay": Stay() in self.decision.options,
@@ -368,22 +402,33 @@ class Game:
 
     # --- Drawing cards -------------------------------------------------------
 
-    def _draw(self) -> Card | None:
-        if not self._draw_pile:
-            # Cards in front of players stay there, even for busted players.
-            self._draw_pile, self._discard = self._discard, []
-            self._rng.shuffle(self._draw_pile)
-            if self._draw_pile:
-                self._emit(EventType.RESHUFFLED, value=len(self._draw_pile))
-        return self._draw_pile.pop() if self._draw_pile else None
+    def _reshuffle(self) -> None:
+        """Shuffle the discards in. Cards in front of players stay there."""
+        self._draw_pile += self._discard
+        self._discard = []
+        self._rng.shuffle(self._draw_pile)
+        self._emit(EventType.RESHUFFLED, value=len(self._draw_pile))
 
-    def _is_deadlocked(self) -> bool:
-        """Whether drawing could never change anything again this round.
+    def _reshuffle_early(self) -> list[Event]:
+        first_new_event = len(self.events)
+        self._reshuffle()
+        if self.decision.kind == "reveal":
+            self._ask_for_card(self.decision.player)  # more cards are possible now
+        return self.events[first_new_event:]
+
+    def _ask_for_card(self, index: int) -> None:
+        cards = sorted(set(self._draw_pile), key=lambda c: (c.kind.value, c.value))
+        self.decision = Decision(index, tuple(Reveal(card) for card in cards))
+
+    def _is_out_of_cards(self) -> bool:
+        """Whether nothing can be drawn that could change anything this round.
 
         With many players nearly every card can be in front of someone. If only
         Flip Threes and unusable Second Chances still circulate, they would be
         drawn, discarded and reshuffled forever.
         """
+        if not self._draw_pile and not self._discard:
+            return True
         second_chance_usable = any(
             self.players[i].hand.second_chance is None for i in self.active_players()
         )
@@ -396,15 +441,22 @@ class Game:
         return all(card.kind in inert for card in circulating)
 
     def _flip(self, index: int) -> None:
-        """Deal one card to a player and handle whatever it is."""
-        card = None if self._is_deadlocked() else self._draw()
-        if card is None:
-            # Nothing useful is left to draw. The rules don't cover this; end
-            # the round and let everyone score what they have.
+        """Deal one card to a player."""
+        if self._is_out_of_cards():
+            # The rules don't cover this; end the round and let everyone score
+            # what they have.
             self._emit(EventType.OUT_OF_CARDS, index)
             self._round_over = True
             return
+        if not self._draw_pile:
+            self._reshuffle()
+        if self.manual:
+            self._ask_for_card(index)
+        else:
+            self._receive(index, self._draw_pile.pop())
 
+    def _receive(self, index: int, card: Card) -> None:
+        """Handle a card just dealt to a player."""
         self._emit(EventType.CARD_DRAWN, index, card)
         hand = self.players[index].hand
         if card.kind is Kind.NUMBER:

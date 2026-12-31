@@ -22,6 +22,8 @@ from .engine import (
     Hit,
     IllegalAction,
     Player,
+    Reshuffle,
+    Reveal,
     RoundResult,
     Status,
     Stay,
@@ -30,6 +32,6 @@ from .engine import (
 __all__ = [
     "FLIP_THREE", "FREEZE", "SECOND_CHANCE", "TIMES_TWO",
     "Action", "Assign", "Card", "Decision", "Event", "EventType", "Game", "Hand",
-    "Hit", "IllegalAction", "Kind", "Player", "RoundResult", "Status", "Stay",
+    "Hit", "IllegalAction", "Kind", "Player", "Reshuffle", "Reveal", "RoundResult", "Status", "Stay",
     "number", "plus", "standard_deck",
 ]
