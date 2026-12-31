@@ -41,3 +41,8 @@ Run the tests with `python3 -m unittest`.
   Only a Flip Three makes it optional (FAQ case 18).
 - **Forced assignments** (only one legal target) happen without a decision.
 - **Fewer than 3 players** is allowed, for the rulebook's solo challenge.
+
+## License
+
+[MIT](LICENSE). This covers the code only. This is an unofficial project, not
+affiliated with the publisher of Flip 7.
