@@ -1,6 +1,22 @@
 # Flip 7 engine
 
-A rules engine for Flip 7 (ruleset 3.1 and FAQ v1.5). Python 3.10+, no dependencies.
+A rules engine for Flip 7 (ruleset 3.1 and FAQ v1.5), playable in your browser. Python 3.10+, no dependencies.
+
+## Play
+
+From this folder, run:
+
+```bash
+python3 -m flip7
+```
+
+Your browser opens with a table for 1 to 18 players, each a person or the
+computer. People share the screen. Press H to hit and S to stay.
+
+The game runs only on your computer and is lost when you stop the program.
+Use `--port` to change the port and `--no-browser` to open the page yourself.
+
+## Use the engine
 
 The engine plays forward until someone has a choice, exposes it as
 `game.decision`, and continues when you pass one of its options to `apply()`.
@@ -27,6 +43,8 @@ print(game.players[game.winner].name, [p.total for p in game.players])
 - `game.view()`: the public table state as JSON-ready data, without the draw order
 - `game.results`: scores and final hands for each finished round
 - `game.events`: the full event log
+- `game.unseen_cards()`: which cards are left in the draw pile, for card counting
+- `flip7.bots.choose_action(game)`: the computer player's choice
 - `Game(..., deck=[...])`: an exact draw order, for tests or replays
 - Games can be copied with `copy.deepcopy` and saved with `pickle`
 

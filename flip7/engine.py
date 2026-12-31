@@ -10,7 +10,7 @@ choose something, then exposes that choice as `game.decision`. Pass one of
 from __future__ import annotations
 
 import random
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from enum import Enum
 from itertools import chain
@@ -188,6 +188,13 @@ class Game:
     def discard_pile(self) -> tuple[Card, ...]:
         return tuple(self._discard)
 
+    def unseen_cards(self) -> Counter[Card]:
+        """How many of each card the draw pile holds, but not their order.
+
+        This is public: a player could work it out by counting cards.
+        """
+        return Counter(self._draw_pile)
+
     def active_players(self) -> list[int]:
         return [i for i, p in enumerate(self.players) if p.status is Status.ACTIVE]
 
@@ -245,6 +252,7 @@ class Game:
                     "numbers": [c.value for c in p.hand.numbers],
                     "modifiers": [str(c) for c in p.hand.modifiers],
                     "second_chance": p.hand.second_chance is not None,
+                    "bust_card": p.hand.bust_card.value if p.hand.bust_card else None,
                     "round_score": p.hand.score(),
                 }
                 for p in self.players
